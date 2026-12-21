@@ -54,6 +54,9 @@ python3 -m syslog_analyzer --since today
 
 # Analyze only entries since a specific date
 python3 -m syslog_analyzer --since 2026-09-01
+
+# Include systemd journal entries
+python3 -m syslog_analyzer --journal
 ```
 
 Each run is also appended to a daily run log at:

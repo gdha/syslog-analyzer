@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import gzip
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 from .patterns import DEFAULT_LOG_PATHS
@@ -80,12 +82,16 @@ def resolve_log_paths(
     *,
     include_rotated: bool = True,
     max_rotations: int | None = None,
-) -> list[Path]:
+) -> list[Path | str]:
     """Expand base log paths to include rotated archives when requested."""
-    resolved: list[Path] = []
+    resolved: list[Path | str] = []
     seen: set[Path] = set()
 
     for raw in bases:
+        if is_journal_source(raw):
+            if "journal" not in resolved:
+                resolved.append("journal")
+            continue
         path = Path(raw)
         if include_rotated and not is_rotated_name(path.name):
             candidates = discover_rotated(path, max_rotations=max_rotations)
@@ -118,3 +124,40 @@ def read_log_lines(path: Path) -> list[str]:
         with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
             return fh.read().splitlines()
     return path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+
+JOURNAL_SOURCES = {"journal", "journalctl", "systemd-journal", "journal://system"}
+
+
+def is_journal_source(value: str | Path) -> bool:
+    return str(value).strip().lower() in JOURNAL_SOURCES
+
+
+def read_journal_lines(*, since: object | None = None) -> list[str]:
+    """Read systemd journal entries with journalctl when it is available."""
+    journalctl = shutil.which("journalctl")
+    if journalctl is None:
+        raise FileNotFoundError("journalctl is not installed")
+
+    command = [
+        journalctl,
+        "--no-pager",
+        "--all",
+        "--quiet",
+        "--output=short-iso",
+    ]
+    if since is not None:
+        command.append(f"--since={since.isoformat()}")
+
+    completed = subprocess.run(
+        command,
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.strip()
+        raise OSError(detail or f"journalctl exited with status {completed.returncode}")
+    return completed.stdout.splitlines()
