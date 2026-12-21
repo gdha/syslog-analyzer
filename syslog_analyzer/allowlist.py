@@ -71,8 +71,12 @@ def init_allowlist(path: Path | None = None) -> Path:
         path = DEFAULT_ALLOWLIST_PATH
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_text(_EXAMPLE_CONTENT, encoding="utf-8")
+    try:
+        with path.open("x", encoding="utf-8") as fh:
+            fh.write(_EXAMPLE_CONTENT)
+    except FileExistsError:
+        if not path.is_file():
+            raise
     return path
 
 

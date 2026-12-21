@@ -97,6 +97,9 @@ kernel:.*ACPI.*Thermal Zone
 # Create the default allowlist with example content
 python3 -m syslog_analyzer --allowlist-init
 
+# Initialize a custom allowlist instead
+python3 -m syslog_analyzer --allowlist-init --allowlist /path/to/my-allowlist.conf
+
 # Use a custom allowlist file
 python3 -m syslog_analyzer --allowlist /path/to/my-allowlist.conf
 
@@ -106,6 +109,11 @@ python3 -m syslog_analyzer
 ```
 
 Default location: `~/.config/syslog-analyzer/allowlist.conf`
+
+Initialization does not overwrite an existing file or scan logs. A missing
+default file is ignored; an explicitly specified file must exist. Matching
+lines are excluded from error and security findings in both files and the
+journal, but remain part of line counts and gap detection.
 
 ## Exit codes
 

@@ -7,6 +7,7 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from .allowlist import init_allowlist, load_allowlist
 from .analyzer import analyze_paths
 from .logs import default_log_paths, resolve_log_paths
 from .patterns import DEFAULT_LOG_PATHS
@@ -117,8 +118,33 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Include entries from the systemd journal",
     )
+    parser.add_argument(
+        "--allowlist",
+        type=Path,
+        metavar="FILE",
+        help="Load suppression patterns from FILE instead of the default allowlist",
+    )
+    parser.add_argument(
+        "--allowlist-init",
+        action="store_true",
+        help="Create an example allowlist without overwriting an existing file, then exit",
+    )
 
     args = parser.parse_args(argv)
+    if args.allowlist_init:
+        try:
+            path = init_allowlist(args.allowlist)
+        except OSError as exc:
+            parser.exit(1, f"Could not initialize allowlist: {exc}\n")
+        print(f"Allowlist: {path}")
+        return 0
+
+    if args.allowlist is not None and not args.allowlist.is_file():
+        parser.error(f"allowlist file does not exist or is not a file: {args.allowlist}")
+    try:
+        allowlist = load_allowlist(args.allowlist)
+    except OSError as exc:
+        parser.exit(1, f"Could not read allowlist: {exc}\n")
     include_rotated = not args.no_rotated
 
     if args.paths:
@@ -143,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         min_severity=args.min_severity,
         gap_threshold=args.gap_threshold,
         since=args.since,
+        allowlist=allowlist,
     )
 
     if args.json:
