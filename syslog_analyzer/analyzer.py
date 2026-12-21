@@ -9,7 +9,12 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Sequence
 
-from .logs import default_log_paths, read_log_lines
+from .logs import (
+    default_log_paths,
+    is_journal_source,
+    read_journal_lines,
+    read_log_lines,
+)
 from .patterns import (
     SEVERITY_ORDER,
     Match,
@@ -28,13 +33,14 @@ from .patterns import (
 _TS_FORMATS: list[tuple[str, bool]] = [
     ("%Y-%m-%dT%H:%M:%S.%f%z", True),   # 2026-09-02T06:04:25.123456+02:00
     ("%Y-%m-%dT%H:%M:%S%z", True),       # 2026-09-02T06:04:25+02:00
+    ("%Y-%m-%dT%H:%M:%S%z", True),       # 2026-09-02T06:04:25+0200
 ]
 
 # Captures the timestamp from any of the three log flavours we care about.
 _TS_RE = re.compile(
     r"""
     # ISO-8601 (with optional fractional seconds and optional tz offset)
-    (?P<iso>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?)
+    (?P<iso>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:?\d{2}|Z)?)
     |
     # server-monitor: [Wed Sep  2 06:03:06 AM CEST 2026]
     \[(?:\w+)\s+(?P<mon2>\w+)\s+(?P<day2>\s*\d+)\s+(?P<hms2>\d{2}:\d{2}:\d{2})\s+(?P<ampm>AM|PM)\s+\w+\s+(?P<yr2>\d{4})\]
@@ -356,6 +362,66 @@ def analyze_paths(
     seen_security: set[tuple[str, str]] = set()
 
     for raw_path in paths:
+        if is_journal_source(raw_path):
+            report.sources.append("journal")
+            try:
+                lines = read_journal_lines(since=since)
+            except (OSError, FileNotFoundError) as exc:
+                report.unreadable.append(f"journal: {exc}")
+                continue
+
+            source = "journal"
+            report.total_lines += len(lines)
+
+            reference_date = date.today()
+
+            def _in_journal_scope(raw_line: str) -> bool:
+                if not since:
+                    return True
+                line_date = _parse_line_date(raw_line, reference=reference_date)
+                return not line_date or line_date >= since
+
+            if gap_threshold > 0:
+                gap_lines = [line for line in lines if _in_journal_scope(line)]
+                report.gaps.extend(detect_gaps(
+                    gap_lines,
+                    source,
+                    threshold_seconds=gap_threshold,
+                    ref_year=reference_date.year,
+                ))
+
+            for i, line in enumerate(lines, start=1):
+                line = line.rstrip()
+                if not line or not _in_journal_scope(line):
+                    continue
+                ts = _parse_timestamp(line)
+                if ts:
+                    _update_time_range(report, ts)
+                host = _parse_host(line)
+                if host and report.host is None:
+                    report.host = host
+                serious_hit = _first_match(line, SERIOUS_PATTERNS)
+                if serious_hit:
+                    category, severity = serious_hit
+                    if SEVERITY_ORDER[severity] <= min_rank:
+                        key = (category, _message_body(line))
+                        if key not in seen_serious:
+                            seen_serious.add(key)
+                            report.serious.append(Match(line, source, category, severity, i))
+                security_hit = _first_match(line, SECURITY_PATTERNS, skip_benign=False)
+                if security_hit:
+                    category, severity = security_hit
+                    if category == "apparmor_denied" and is_benign(line):
+                        continue
+                    if not include_info and severity == "info":
+                        continue
+                    if SEVERITY_ORDER[severity] <= min_rank:
+                        key = (category, _message_body(line))
+                        if key not in seen_security:
+                            seen_security.add(key)
+                            report.security.append(Match(line, source, category, severity, i))
+            continue
+
         path = Path(raw_path)
         if not path.is_file():
             report.unreadable.append(str(path))

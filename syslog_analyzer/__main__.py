@@ -110,6 +110,13 @@ def main(argv: list[str] | None = None) -> int:
         metavar="WHEN",
         help="Analyze only entries since: today, yesterday, or YYYY-MM-DD",
     )
+    parser.add_argument(
+        "--journal",
+        "--include-journal",
+        dest="include_journal",
+        action="store_true",
+        help="Include entries from the systemd journal",
+    )
 
     args = parser.parse_args(argv)
     include_rotated = not args.no_rotated
@@ -120,11 +127,15 @@ def main(argv: list[str] | None = None) -> int:
             include_rotated=include_rotated,
             max_rotations=args.max_rotations,
         )
+        if args.include_journal:
+            paths.append("journal")
     else:
         paths = default_log_paths(
             include_rotated=include_rotated,
             max_rotations=args.max_rotations,
         )
+        if args.include_journal:
+            paths.append("journal")
 
     report = analyze_paths(
         paths,
