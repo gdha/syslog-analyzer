@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Sequence
 
+from .allowlist import is_allowlisted
 from .logs import (
     default_log_paths,
     is_journal_source,
@@ -341,6 +342,7 @@ def analyze_paths(
     min_severity: str = "low",
     gap_threshold: float = 300,
     since: date | None = None,
+    allowlist: list[str] | None = None,
 ) -> AnalysisReport:
     """Analyse *paths* and return an :class:`AnalysisReport`.
 
@@ -355,6 +357,8 @@ def analyze_paths(
     gap_threshold:
         Minimum silence in seconds that is reported as a :class:`LogGap`.
         Set to ``0`` to disable gap detection.
+    allowlist:
+        Regex patterns for lines to exclude from error and security matches.
     """
     report = AnalysisReport()
     min_rank = SEVERITY_ORDER[min_severity]
@@ -400,6 +404,8 @@ def analyze_paths(
                 host = _parse_host(line)
                 if host and report.host is None:
                     report.host = host
+                if allowlist and is_allowlisted(line, allowlist):
+                    continue
                 serious_hit = _first_match(line, SERIOUS_PATTERNS)
                 if serious_hit:
                     category, severity = serious_hit
@@ -472,6 +478,9 @@ def analyze_paths(
             host = _parse_host(line)
             if host and report.host is None:
                 report.host = host
+
+            if allowlist and is_allowlisted(line, allowlist):
+                continue
 
             serious_hit = _first_match(line, SERIOUS_PATTERNS)
             if serious_hit:
